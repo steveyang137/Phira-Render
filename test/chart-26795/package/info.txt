@@ -1,0 +1,9 @@
+#
+Name: 私は雨
+Path: 60810967
+Song: 60810967.mp3
+Picture: 60810967.jpg
+Chart: 60810967.json
+Level: IN  Lv.13
+Composer: 稻叶昙 Vo. 歌愛ユキ
+Charter: 私は星
