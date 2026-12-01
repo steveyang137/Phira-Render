@@ -4,7 +4,7 @@ mod model;
 pub mod parser;
 
 pub use model::{
-    BeatTime, Chart, ChartFormat, ChartMetadata, JudgeLine, JudgeLineEvents, Note, NoteKind,
-    NoteType, RPE_HEIGHT, RPE_HEIGHT_RATIO, RPE_WIDTH, ScalarEvent,
+    BeatTime, Chart, ChartFormat, ChartMetadata, JudgeLine, JudgeLineEventLayer, JudgeLineEvents,
+    Note, NoteKind, NoteType, RPE_HEIGHT, RPE_HEIGHT_RATIO, RPE_WIDTH, ScalarEvent,
 };
 pub use parser::{ChartError, Result};

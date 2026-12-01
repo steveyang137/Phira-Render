@@ -13,9 +13,9 @@ pub(super) fn draw_notes(
     options: &RenderOptions,
     multiple_hints: &[bool],
 ) {
-    if state.alpha < options.alpha_threshold {
-        return;
-    }
+    // A judgment line's alpha controls only the line itself. RPE commonly
+    // attaches visible Notes (especially fake visual-effect Notes) to fully
+    // transparent helper lines.
     for (index, note) in line.notes.iter().enumerate() {
         let visible_from = note.start_time - note.visible_time;
         let visible_until = note.end_time + options.post_hit_visibility;
@@ -78,10 +78,10 @@ fn draw_hold(
     let base_width = (frame.width as f64 * options.note_width_ratio * note.size).max(2.0);
     let width = texture.display_width(base_width);
     let source_scale = base_width / 989.0;
-    let tail_cap_length = (atlas.tail as f64 * source_scale)
+    let mut tail_cap_length = (atlas.tail as f64 * source_scale)
         .max(options.note_thickness * 0.5)
         .max(1.0);
-    let head_cap_length = (atlas.head as f64 * source_scale)
+    let mut head_cap_length = (atlas.head as f64 * source_scale)
         .max(options.note_thickness * 0.5)
         .max(1.0);
     let delta = Point {
@@ -89,6 +89,11 @@ fn draw_hold(
         y: head.y - tail.y,
     };
     let length = delta.x.hypot(delta.y);
+    let axis = if length < 0.5 {
+        state.normal.scaled(if note.above { 1.0 } else { -1.0 })
+    } else {
+        delta.scaled(1.0 / length)
+    };
     if length < 0.5 {
         let source_start = texture.height() - atlas.head;
         draw_texture_region(
@@ -96,22 +101,29 @@ fn draw_hold(
             texture,
             source_start,
             texture.height(),
-            head.offset(state.normal.scaled(-head_cap_length * 0.5)),
-            head.offset(state.normal.scaled(head_cap_length * 0.5)),
+            head.offset(axis.scaled(-head_cap_length)),
+            head,
             state.tangent,
             width,
         );
         return;
     }
 
-    let axis = delta.scaled(1.0 / length);
+    let cap_length = tail_cap_length + head_cap_length;
+    if cap_length > length {
+        let scale = length / cap_length;
+        tail_cap_length *= scale;
+        head_cap_length *= scale;
+    }
+    let tail_inner = tail.offset(axis.scaled(tail_cap_length));
+    let head_inner = head.offset(axis.scaled(-head_cap_length));
     draw_texture_region(
         frame,
         texture,
         0,
         atlas.tail,
-        tail.offset(axis.scaled(-tail_cap_length)),
         tail,
+        tail_inner,
         state.tangent,
         width,
     );
@@ -120,8 +132,8 @@ fn draw_hold(
         texture,
         atlas.tail,
         texture.height() - atlas.head,
-        tail,
-        head,
+        tail_inner,
+        head_inner,
         state.tangent,
         width,
     );
@@ -130,8 +142,8 @@ fn draw_hold(
         texture,
         texture.height() - atlas.head,
         texture.height(),
+        head_inner,
         head,
-        head.offset(axis.scaled(head_cap_length)),
         state.tangent,
         width,
     );

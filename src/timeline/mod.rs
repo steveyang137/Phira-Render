@@ -1,6 +1,6 @@
 //! Beat/second conversion and animation interpolation.
 
-use crate::chart::ScalarEvent;
+use crate::chart::{JudgeLineEvents, ScalarEvent};
 
 /// A tempo change expressed in beats per minute.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -171,94 +171,115 @@ pub(crate) fn speed_height_at(
     integral * speed_factor
 }
 
+/// Integrates RPE speed layers independently and adds their heights, matching
+/// `AnimFloat::chain` in Phira. Other chart formats use the flat event list.
+pub(crate) fn speed_height_at_layers(
+    events: &JudgeLineEvents,
+    time: f64,
+    speed_factor: f64,
+    default_speed: f64,
+) -> f64 {
+    if events.layers.is_empty() {
+        return speed_height_at(&events.speed, time, speed_factor, default_speed);
+    }
+
+    let mut found = false;
+    let height = events
+        .layers
+        .iter()
+        .filter(|layer| !layer.speed.is_empty())
+        .map(|layer| {
+            found = true;
+            speed_height_at(&layer.speed, time, speed_factor, 0.0)
+        })
+        .sum::<f64>();
+    if found {
+        height
+    } else {
+        speed_height_at(&events.speed, time, speed_factor, default_speed)
+    }
+}
+
 /// Applies the easing code used by RPE event data.
 pub(crate) fn easing_value(event: &ScalarEvent, progress: f64) -> f64 {
     let progress = progress.clamp(0.0, 1.0);
-    let base = if event.bezier != 0 {
-        cubic_bezier_y_for_x(progress, event.bezier_points)
-    } else {
-        easing_type(event.easing_type, progress)
-    };
+    if event.bezier != 0 {
+        return cubic_bezier_y_for_x(progress, event.bezier_points);
+    }
 
-    // RPE's left/right fields clamp the active part of an easing curve.  This
-    // formulation also behaves sensibly for malformed ranges.
-    if event.easing_left < event.easing_right {
+    // RPE selects the segment [left, right] of the easing curve and then
+    // normalizes that segment back to [0, 1]. Linear events ignore the range,
+    // matching Phira's ClampedTween handling.
+    if event.easing_type > 1 && event.easing_left < event.easing_right {
         let left = event.easing_left.clamp(0.0, 1.0);
         let right = event.easing_right.clamp(0.0, 1.0);
         if right - left > f64::EPSILON {
-            return ((base - left) / (right - left)).clamp(0.0, 1.0);
+            let start = easing_type(event.easing_type, left);
+            let end = easing_type(event.easing_type, right);
+            if (end - start).abs() > f64::EPSILON {
+                let x = left + (right - left) * progress;
+                return (easing_type(event.easing_type, x) - start) / (end - start);
+            }
         }
     }
-    base
+    easing_type(event.easing_type, progress)
 }
 
 fn easing_type(kind: i32, t: f64) -> f64 {
     match kind {
-        0..=2 => t,
-        3 => (t * std::f64::consts::FRAC_PI_2).sin(), // sine out
-        4 => 1.0 - (t * std::f64::consts::FRAC_PI_2).cos(), // sine in
-        5 => 1.0 - (1.0 - t).powi(2),                 // quad out
-        6 => t.powi(2),                               // quad in
-        7 => (1.0 - (std::f64::consts::PI * t).cos()) * 0.5,
-        8 => {
+        0..=1 => t,
+        2 => (t * std::f64::consts::FRAC_PI_2).sin(), // sine out
+        3 => 1.0 - (t * std::f64::consts::FRAC_PI_2).cos(), // sine in
+        4 => 1.0 - (1.0 - t).powi(2),                 // quad out
+        5 => t.powi(2),                               // quad in
+        6 => (1.0 - (std::f64::consts::PI * t).cos()) * 0.5,
+        7 => {
             if t < 0.5 {
                 2.0 * t.powi(2)
             } else {
                 1.0 - (-2.0 * t + 2.0).powi(2) * 0.5
             }
         }
-        9 => 1.0 - (1.0 - t).powi(3),
-        10 => t.powi(3),
-        11 => 1.0 - (1.0 - t).powi(4),
-        12 => t.powi(4),
-        13 => {
+        8 => 1.0 - (1.0 - t).powi(3),
+        9 => t.powi(3),
+        10 => 1.0 - (1.0 - t).powi(4),
+        11 => t.powi(4),
+        12 => {
             if t < 0.5 {
                 4.0 * t.powi(3)
             } else {
                 1.0 - (-2.0 * t + 2.0).powi(3) * 0.5
             }
         }
-        14 => {
+        13 => {
             if t < 0.5 {
                 8.0 * t.powi(4)
             } else {
                 1.0 - (-2.0 * t + 2.0).powi(4) * 0.5
             }
         }
-        15 => 1.0 - (1.0 - t).powi(5),
-        16 => t.powi(5),
-        17 => {
-            if t == 1.0 {
-                1.0
-            } else {
-                1.0 - 2.0_f64.powf(-10.0 * t)
-            }
-        }
-        18 => {
-            if t == 0.0 {
-                0.0
-            } else {
-                2.0_f64.powf(10.0 * t - 10.0)
-            }
-        }
-        19 => (1.0 - (1.0 - t).powi(2)).sqrt(),
-        20 => 1.0 - (1.0 - t.powi(2)).sqrt(),
-        21 => {
+        14 => 1.0 - (1.0 - t).powi(5),
+        15 => t.powi(5),
+        16 => 1.0 - 2.0_f64.powf(-10.0 * t),
+        17 => 2.0_f64.powf(10.0 * t - 10.0),
+        18 => (1.0 - (1.0 - t).powi(2)).sqrt(),
+        19 => 1.0 - (1.0 - t.powi(2)).sqrt(),
+        20 => {
             let c = 1.70158;
             1.0 + (c + 1.0) * (t - 1.0).powi(3) + c * (t - 1.0).powi(2)
         }
-        22 => {
+        21 => {
             let c = 1.70158;
             (c + 1.0) * t.powi(3) - c * t.powi(2)
         }
-        23 => {
+        22 => {
             if t < 0.5 {
                 (1.0 - (1.0 - (2.0 * t).powi(2)).sqrt()) * 0.5
             } else {
                 ((1.0 - (-(2.0 * t - 2.0)).powi(2)).sqrt() + 1.0) * 0.5
             }
         }
-        24 => {
+        23 => {
             let c = 1.70158 * 1.525;
             if t < 0.5 {
                 ((2.0 * t).powi(2) * ((c + 1.0) * 2.0 * t - c)) * 0.5
@@ -266,18 +287,18 @@ fn easing_type(kind: i32, t: f64) -> f64 {
                 ((2.0 * t - 2.0).powi(2) * ((c + 1.0) * (t * 2.0 - 2.0) + c) + 2.0) * 0.5
             }
         }
-        27 => bounce_out(t),
-        28 => 1.0 - bounce_out(1.0 - t),
-        29 => {
+        26 => bounce_out(t),
+        27 => 1.0 - bounce_out(1.0 - t),
+        28 => {
             if t < 0.5 {
                 (1.0 - bounce_out(1.0 - 2.0 * t)) * 0.5
             } else {
                 (1.0 + bounce_out(2.0 * t - 1.0)) * 0.5
             }
         }
-        25 => elastic_out(t),
-        26 => 1.0 - elastic_out(1.0 - t),
-        30 => {
+        24 => elastic_out(t),
+        25 => 1.0 - elastic_out(1.0 - t),
+        29 => {
             if t == 0.0 || t == 1.0 {
                 t
             } else if t < 0.5 {
@@ -339,5 +360,30 @@ fn cubic(t: f64, p1: f64, p2: f64) -> f64 {
 impl ScalarEvent {
     pub(crate) fn eased(&self, progress: f64) -> f64 {
         easing_value(self, progress)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rpe_easing_type_five_is_quad_in() {
+        let event = ScalarEvent {
+            easing_type: 5,
+            ..ScalarEvent::seconds(0.0, 1.0, 0.0, 1.0)
+        };
+        assert!((event.eased(0.5) - 0.25).abs() < 1e-9);
+    }
+
+    #[test]
+    fn rpe_easing_range_selects_and_normalizes_curve_segment() {
+        let event = ScalarEvent {
+            easing_type: 5,
+            easing_left: 0.25,
+            easing_right: 0.75,
+            ..ScalarEvent::seconds(0.0, 1.0, 0.0, 1.0)
+        };
+        assert!((event.eased(0.5) - 0.375).abs() < 1e-9);
     }
 }

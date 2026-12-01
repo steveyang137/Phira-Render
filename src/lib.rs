@@ -13,8 +13,8 @@ pub mod renderer;
 pub mod timeline;
 
 pub use chart::{
-    BeatTime, Chart, ChartError, ChartFormat, ChartMetadata, JudgeLine, JudgeLineEvents, Note,
-    NoteKind, NoteType, ScalarEvent,
+    BeatTime, Chart, ChartError, ChartFormat, ChartMetadata, JudgeLine, JudgeLineEventLayer,
+    JudgeLineEvents, Note, NoteKind, NoteType, ScalarEvent,
 };
 pub use frame::Frame;
 pub use renderer::{Frames, RenderOptions, Renderer, RendererError};

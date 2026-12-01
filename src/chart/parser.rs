@@ -1,10 +1,10 @@
 //! PEZ, RPE JSON, and native Phigros JSON loading.
 
 use super::{
-    Chart, ChartFormat, ChartMetadata, JudgeLine, JudgeLineEvents, Note, NoteType, RPE_HEIGHT,
-    RPE_HEIGHT_RATIO, RPE_WIDTH, ScalarEvent,
+    Chart, ChartFormat, ChartMetadata, JudgeLine, JudgeLineEventLayer, JudgeLineEvents, Note,
+    NoteType, RPE_HEIGHT, RPE_HEIGHT_RATIO, RPE_WIDTH, ScalarEvent,
 };
-use crate::timeline::{BpmPoint, TempoMap, speed_height_at};
+use crate::timeline::{BpmPoint, TempoMap, speed_height_at, speed_height_at_layers};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use std::{
@@ -414,11 +414,20 @@ fn parse_rpe(value: Value) -> Result<Chart> {
     for (line_id, raw_line) in raw.judge_line_list.into_iter().enumerate() {
         let mut events = JudgeLineEvents::default();
         for layer in raw_line.event_layers.into_iter().flatten().flatten() {
-            append_rpe_events(&mut events.alpha, layer.alpha_events, &tempo);
-            append_rpe_events(&mut events.move_x, layer.move_x_events, &tempo);
-            append_rpe_events(&mut events.move_y, layer.move_y_events, &tempo);
-            append_rpe_events(&mut events.rotate, layer.rotate_events, &tempo);
-            append_rpe_events(&mut events.speed, layer.speed_events, &tempo);
+            let mut parsed_layer = JudgeLineEventLayer::default();
+            append_rpe_events(&mut parsed_layer.alpha, layer.alpha_events, &tempo);
+            append_rpe_events(&mut parsed_layer.move_x, layer.move_x_events, &tempo);
+            append_rpe_events(&mut parsed_layer.move_y, layer.move_y_events, &tempo);
+            append_rpe_events(&mut parsed_layer.rotate, layer.rotate_events, &tempo);
+            append_rpe_events(&mut parsed_layer.speed, layer.speed_events, &tempo);
+            sort_event_layer(&mut parsed_layer);
+
+            events.alpha.extend(parsed_layer.alpha.iter().cloned());
+            events.move_x.extend(parsed_layer.move_x.iter().cloned());
+            events.move_y.extend(parsed_layer.move_y.iter().cloned());
+            events.rotate.extend(parsed_layer.rotate.iter().cloned());
+            events.speed.extend(parsed_layer.speed.iter().cloned());
+            events.layers.push(parsed_layer);
         }
         if let Some(extended) = raw_line.extended {
             append_rpe_events(&mut events.scale_x, extended.scale_x_events, &tempo);
@@ -455,27 +464,23 @@ fn parse_rpe(value: Value) -> Result<Chart> {
             )?);
         }
 
-        let default_speed = events
-            .speed
-            .first()
-            .filter(|event| event.start_time <= 0.0)
-            .map_or_else(
-                || if events.speed.is_empty() { 10.0 } else { 0.0 },
-                |event| event.start,
-            );
+        let default_speed = if events.layers.is_empty() {
+            events
+                .speed
+                .first()
+                .filter(|event| event.start_time <= 0.0)
+                .map_or_else(
+                    || if events.speed.is_empty() { 10.0 } else { 0.0 },
+                    |event| event.start,
+                )
+        } else {
+            0.0
+        };
         for note in &mut notes {
-            note.start_height = speed_height_at(
-                &events.speed,
-                note.start_time,
-                RPE_SPEED_FACTOR,
-                default_speed,
-            );
-            note.end_height = speed_height_at(
-                &events.speed,
-                note.end_time,
-                RPE_SPEED_FACTOR,
-                default_speed,
-            );
+            note.start_height =
+                speed_height_at_layers(&events, note.start_time, RPE_SPEED_FACTOR, default_speed);
+            note.end_height =
+                speed_height_at_layers(&events, note.end_time, RPE_SPEED_FACTOR, default_speed);
         }
 
         let parent = raw_line
@@ -545,6 +550,18 @@ fn append_rpe_events(
         bezier: event.bezier,
         bezier_points: event.bezier_points,
     }));
+}
+
+fn sort_event_layer(layer: &mut JudgeLineEventLayer) {
+    for events in [
+        &mut layer.alpha,
+        &mut layer.move_x,
+        &mut layer.move_y,
+        &mut layer.rotate,
+        &mut layer.speed,
+    ] {
+        events.sort_by(|a, b| a.start_time.total_cmp(&b.start_time));
+    }
 }
 
 fn parse_rpe_note(
@@ -1120,6 +1137,7 @@ fn parse_pec(source: &str) -> Result<Chart> {
             speed,
             scale_x: vec![ScalarEvent::seconds(0.0, 0.0, 3.91 / 6.0, 3.91 / 6.0)],
             scale_y: Vec::new(),
+            layers: Vec::new(),
         };
         let mut notes = raw_line
             .notes

@@ -43,6 +43,30 @@ fn renders_only_binary_pixels_at_requested_size() {
 }
 
 #[test]
+fn renders_fake_note_effects_from_the_bundled_chart() {
+    let chart = Chart::load(test_chart_path()).expect("test PEZ should load");
+    let fake_note_count = chart
+        .lines
+        .iter()
+        .flat_map(|line| &line.notes)
+        .filter(|note| note.fake)
+        .count();
+    assert_eq!(fake_note_count, 16);
+
+    let mut without_fake_notes = chart.clone();
+    for line in &mut without_fake_notes.lines {
+        line.notes.retain(|note| !note.fake);
+    }
+    let with_effects = Renderer::new(chart, 640, 400);
+    let without_effects = Renderer::new(without_fake_notes, 640, 400);
+    assert!(
+        [5.0, 5.5, 6.0, 6.5].into_iter().any(|time| {
+            with_effects.render(time).pixels != without_effects.render(time).pixels
+        })
+    );
+}
+
+#[test]
 fn frame_iterator_uses_an_exclusive_end() {
     let chart = Chart::from_json(
         r#"{

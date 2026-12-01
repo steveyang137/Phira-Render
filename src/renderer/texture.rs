@@ -10,6 +10,7 @@ pub(super) struct BinaryTexture {
     height: usize,
     stride: usize,
     pixels: &'static [u8],
+    fill_hollow_hold: bool,
 }
 
 impl BinaryTexture {
@@ -45,12 +46,26 @@ impl BinaryTexture {
             height,
             stride,
             pixels,
+            fill_hollow_hold: false,
         }
     }
 
     fn is_lit(self, x: usize, y: usize) -> bool {
         let byte = self.pixels[y * self.stride + x / 8];
         byte & (1 << (7 - x % 8)) != 0
+    }
+
+    fn sample(self, x: usize, y: usize) -> bool {
+        if self.is_lit(x, y) {
+            return true;
+        }
+        // A luminance-thresholded Hold can have a hollow tail and solid head.
+        // Use the opposite end's cross-section only where the center is dark.
+        let opposite_y = self.height - 1 - y;
+        self.fill_hollow_hold
+            && !self.is_lit(self.width / 2, y)
+            && self.is_lit(self.width / 2, opposite_y)
+            && self.is_lit(x, opposite_y)
     }
 
     pub(super) fn aspect_ratio(self) -> f64 {
@@ -95,10 +110,11 @@ pub(super) fn note_texture(kind: NoteType, multiple_hint: bool) -> NoteTexture {
             Some(HoldAtlas { tail: 99, head: 99 }),
         ),
     };
-    NoteTexture {
-        image: BinaryTexture::from_pbm(bytes),
-        hold_atlas,
+    let mut image = BinaryTexture::from_pbm(bytes);
+    if let Some(atlas) = hold_atlas {
+        image.fill_hollow_hold = !image.is_lit(image.width / 2, atlas.tail);
     }
+    NoteTexture { image, hold_atlas }
 }
 
 pub(super) fn draw_texture(
@@ -197,7 +213,7 @@ pub(super) fn draw_texture_region(
             let source_x = ((u * texture.width as f64) as usize).min(texture.width - 1);
             let source_y =
                 source_y_start + ((v * source_height as f64) as usize).min(source_height - 1);
-            if texture.is_lit(source_x, source_y) {
+            if texture.sample(source_x, source_y) {
                 frame.set(x, y, true);
             }
         }

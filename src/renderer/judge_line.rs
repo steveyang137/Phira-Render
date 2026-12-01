@@ -2,7 +2,7 @@ use super::RenderOptions;
 use crate::{
     chart::{Chart, JudgeLine, RPE_HEIGHT, RPE_WIDTH},
     frame::Frame,
-    timeline::{evaluate, speed_height_at},
+    timeline::{evaluate, speed_height_at_layers},
 };
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -72,10 +72,31 @@ fn resolve_state(
 
     let line = &chart.lines[id];
     let local = Point {
-        x: evaluate(&line.events.move_x, time, 0.0) * width as f64 / RPE_WIDTH,
-        y: -evaluate(&line.events.move_y, time, 0.0) * height as f64 / RPE_HEIGHT,
+        x: evaluate_layers(
+            &line.events,
+            time,
+            |layer| &layer.move_x,
+            &line.events.move_x,
+            0.0,
+        ) * width as f64
+            / RPE_WIDTH,
+        y: -evaluate_layers(
+            &line.events,
+            time,
+            |layer| &layer.move_y,
+            &line.events.move_y,
+            0.0,
+        ) * height as f64
+            / RPE_HEIGHT,
     };
-    let own_angle = -evaluate(&line.events.rotate, time, 0.0).to_radians();
+    let own_angle = -evaluate_layers(
+        &line.events,
+        time,
+        |layer| &layer.rotate,
+        &line.events.rotate,
+        0.0,
+    )
+    .to_radians();
     let own_scale_x = evaluate(&line.events.scale_x, time, 1.0)
         .abs()
         .clamp(0.01, 8.0);
@@ -116,7 +137,13 @@ fn resolve_state(
         )
     };
 
-    let raw_alpha = evaluate(&line.events.alpha, time, 255.0);
+    let raw_alpha = evaluate_layers(
+        &line.events,
+        time,
+        |layer| &layer.alpha,
+        &line.events.alpha,
+        255.0,
+    );
     let alpha = if raw_alpha > 1.0 {
         raw_alpha / 255.0
     } else {
@@ -140,16 +167,31 @@ fn resolve_state(
         alpha,
         scale_x,
         scale_y,
-        height: speed_height_at(
-            &line.events.speed,
-            time,
-            line.speed_factor,
-            line.default_speed,
-        ),
+        height: speed_height_at_layers(&line.events, time, line.speed_factor, line.default_speed),
     };
     visiting[id] = false;
     states[id] = Some(state);
     state
+}
+
+fn evaluate_layers<'a>(
+    events: &'a crate::chart::JudgeLineEvents,
+    time: f64,
+    select: impl Fn(&'a crate::chart::JudgeLineEventLayer) -> &'a [crate::chart::ScalarEvent],
+    flat: &[crate::chart::ScalarEvent],
+    flat_default: f64,
+) -> f64 {
+    if events.layers.is_empty() {
+        return evaluate(flat, time, flat_default);
+    }
+
+    events
+        .layers
+        .iter()
+        .map(select)
+        .filter(|layer_events| !layer_events.is_empty())
+        .map(|layer_events| evaluate(layer_events, time, 0.0))
+        .sum()
 }
 
 pub(super) fn draw_judge_line(
@@ -158,13 +200,22 @@ pub(super) fn draw_judge_line(
     state: LineState,
     options: &RenderOptions,
 ) {
-    if state.alpha < options.alpha_threshold {
+    // A binary display cannot represent partial brightness. Preserve every
+    // non-zero line and encode its alpha as thickness instead: faint lines
+    // are one physical pixel wide, while opaque lines use the configured
+    // thickness. This also keeps alpha-animated lines continuous.
+    if state.alpha <= f64::EPSILON {
         return;
     }
-    let half_length = frame.width as f64 * 0.7 * state.scale_x;
+    // Phira draws a normal line from `-lineLength` to `lineLength` in a
+    // coordinate system whose viewport width is 2. Convert that half-length
+    // to pixels, then let `draw_segment` clip it against the output frame.
+    let half_length = frame.width as f64 * 0.5 * options.line_length.max(0.0) * state.scale_x;
     let start = state.position.offset(state.tangent.scaled(-half_length));
     let end = state.position.offset(state.tangent.scaled(half_length));
-    let radius = (options.line_thickness * state.scale_y * 0.5).max(0.5);
+    let maximum_thickness = (options.line_thickness * state.scale_y).max(1.0);
+    let thickness = 1.0 + (maximum_thickness - 1.0) * state.alpha;
+    let radius = thickness * 0.5;
     draw_segment(frame, start, end, radius);
 
     // A cover line is still geometry in a binary frame.  Its flag affects

@@ -13,6 +13,10 @@ use std::{collections::HashMap, error::Error, fmt};
 pub struct RenderOptions {
     /// Judgment-line thickness in output pixels.
     pub line_thickness: f64,
+    /// Half-length of a normal judgment line in Phira's normalized viewport
+    /// coordinates. The default `6.0` matches Phira's `lineLength` default;
+    /// the visible segment is clipped to the output frame.
+    pub line_length: f64,
     /// Note width as a fraction of the output width.
     pub note_width_ratio: f64,
     /// Minimum Note height and Hold-cap length in output pixels.
@@ -20,7 +24,8 @@ pub struct RenderOptions {
     /// Short grace period after a note's end, useful when sampling exactly on
     /// a frame boundary.
     pub post_hit_visibility: f64,
-    /// Alpha values below this threshold are treated as off.
+    /// Note alpha values below this threshold are treated as off. Judge-line
+    /// alpha is represented by line thickness instead.
     pub alpha_threshold: f64,
 }
 
@@ -28,6 +33,7 @@ impl Default for RenderOptions {
     fn default() -> Self {
         Self {
             line_thickness: 1.5,
+            line_length: 6.0,
             note_width_ratio: 0.10,
             note_thickness: 2.0,
             post_hit_visibility: 1.0 / 60.0,
@@ -243,5 +249,103 @@ mod tests {
         .unwrap();
         let hints = calculate_multiple_hints(&chart);
         assert_eq!(hints, vec![vec![true, true, false]]);
+    }
+
+    #[test]
+    fn active_hold_is_solid_and_does_not_cross_the_judge_line() {
+        let chart = Chart::from_pec(
+            "0\n\
+             bp 0 120\n\
+             cv 0 0 5.85\n\
+             cp 0 0 1024 700\n\
+             cd 0 0 0\n\
+             ca 0 0 255\n\
+             n2 0 2 5 0 1 0\n",
+        )
+        .unwrap();
+        let frame = Renderer::new(chart, 640, 400).render_chart_time(1.5);
+
+        for y in 2..198 {
+            assert_eq!(frame.get(320, y), Some(1), "Hold has a gap at y={y}");
+        }
+        assert_eq!(frame.get(320, 204), Some(0));
+    }
+
+    #[test]
+    fn fake_note_on_a_transparent_helper_line_is_rendered() {
+        let chart = Chart::from_pec(
+            "0\n\
+             bp 0 120\n\
+             cv 0 0 5.85\n\
+             cp 0 0 1024 700\n\
+             cd 0 0 0\n\
+             ca 0 0 0\n\
+             n4 0 4 0 1 1\n",
+        )
+        .unwrap();
+        let frame = Renderer::new(chart, 640, 400).render_chart_time(1.5);
+
+        assert!(frame.lit_pixels() > 0);
+        assert_eq!(frame.get(320, 100), Some(1));
+        assert_eq!(frame.get(320, 200), Some(0));
+    }
+
+    #[test]
+    fn rpe_position_event_layers_are_added() {
+        let chart = Chart::from_json(
+            r#"{
+                "BPMList": [{"bpm": 120, "startTime": [0, 0, 1]}],
+                "judgeLineList": [{
+                    "eventLayers": [
+                        {"moveXEvents": [{"startTime": [0,0,1], "endTime": [1,0,1], "start": 100, "end": 100}]},
+                        {"moveXEvents": [{"startTime": [0,0,1], "endTime": [1,0,1], "start": 200, "end": 200}]}
+                    ]
+                }]
+            }"#,
+        )
+        .unwrap();
+
+        let states = calculate_states(&chart, 640, 400, 0.25);
+        let expected_x = 320.0 + 300.0 * 640.0 / crate::chart::RPE_WIDTH;
+        assert!((states[0].position.x - expected_x).abs() < 1e-9);
+    }
+
+    #[test]
+    fn judge_line_alpha_is_encoded_as_thickness() {
+        fn render_line(alpha: u8) -> Frame {
+            let chart = Chart::from_pec(&format!(
+                "0\n\
+                 bp 0 120\n\
+                 cp 0 0 1024 700\n\
+                 cd 0 0 0\n\
+                 ca 0 0 {alpha}\n"
+            ))
+            .unwrap();
+            Renderer::new(chart, 640, 400).render_chart_time(0.25)
+        }
+
+        let transparent = render_line(0);
+        let faint = render_line(2);
+        let opaque = render_line(255);
+
+        assert_eq!(transparent.lit_pixels(), 0);
+        assert!(faint.lit_pixels() > 0);
+        assert!(opaque.lit_pixels() > faint.lit_pixels());
+    }
+
+    #[test]
+    fn offscreen_judge_line_center_still_spans_the_frame() {
+        let chart = Chart::from_pec(
+            "0\n\
+             bp 0 120\n\
+             cp 0 0 1024 2100\n\
+             cd 0 0 90\n\
+             ca 0 0 255\n",
+        )
+        .unwrap();
+        let frame = Renderer::new(chart, 640, 400).render_chart_time(0.25);
+
+        assert_eq!(frame.get(320, 0), Some(1));
+        assert_eq!(frame.get(320, 399), Some(1));
     }
 }

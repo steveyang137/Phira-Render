@@ -101,6 +101,19 @@ pub struct JudgeLineEvents {
     pub speed: Vec<ScalarEvent>,
     pub scale_x: Vec<ScalarEvent>,
     pub scale_y: Vec<ScalarEvent>,
+    /// Original RPE event layers. Position, rotation, alpha, and speed values
+    /// from these layers are added together by the player.
+    pub layers: Vec<JudgeLineEventLayer>,
+}
+
+/// One independently evaluated RPE judge-line event layer.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct JudgeLineEventLayer {
+    pub alpha: Vec<ScalarEvent>,
+    pub move_x: Vec<ScalarEvent>,
+    pub move_y: Vec<ScalarEvent>,
+    pub rotate: Vec<ScalarEvent>,
+    pub speed: Vec<ScalarEvent>,
 }
 
 /// The four gameplay note types present in RPE and PGR charts.
