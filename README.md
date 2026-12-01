@@ -2,6 +2,8 @@
 
 一个只负责“谱面 → 某一时刻二值画面”的 Rust Library。
 
+PC 端另有独立的 [RPE 黑白播放器](tools/rpe-player/README.md)，可按全 Perfect 时机导出 JSON、PNG 或 640×400 / 120 FPS 视频。[查看谱面 26795 的视频预览](test/chart-26795/previews/chart-26795-120fps.mp4)。
+
 当前支持：
 
 - `.pez` / ZIP 谱面包；
